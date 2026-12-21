@@ -15,7 +15,7 @@ ok()  { PASS=$((PASS + 1)); echo "  GRUEN $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "  ROT   $1"; }
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (ist=$2 soll=$3)"; fi; }
 mkdir -p "$T/keinehooks" "$T/leervorlage"
-G()     { git -C "$R" -c user.email=t@t -c user.name=t -c commit.gpgsign=false -c core.hooksPath="$T/keinehooks" "$@" >/dev/null 2>&1; }
+G()     { GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-t@t}" git -C "$R" -c user.email=t@t -c user.name=t -c commit.gpgsign=false -c core.hooksPath="$T/keinehooks" "$@" >/dev/null 2>&1; }
 ginit() { git -C "$1" init -q --template="$T/leervorlage" 2>/dev/null; }
 gate()  { printf '{"session_id":"%s"}' "$1" | node "$CL/hooks/stop-gate.js" >/dev/null 2>"$T/gate.err"; echo $?; }
 track() { printf '{"session_id":"%s","tool_name":"Write","tool_input":{"file_path":"%s"}}' "$1" "$2" | node "$CL/hooks/write-tracker.js" >/dev/null 2>&1; }
@@ -175,6 +175,14 @@ if ln -s "$T/aussen" "$R/server" 2>/dev/null && [ -L "$R/server" ]; then
 fi
 printf '{"session_id":"r7","cwd":"%s","tool_name":"Bash","tool_input":{"command":"git cherry-pick abc"}}' "$R" | node "$CL/hooks/write-tracker.js"
 grep -q '"seit":{"' "$CLAUDE_HARNESS_STATE/sessions/r7-writes.json" 2>/dev/null && ok "review: git cherry-pick im aktuellen Ordner wird gemerkt" || bad "review: git cherry-pick entgeht dem Gate"
+R="$T/merge"; mkdir -p "$R/server"; ginit "$R"; git -C "$R" config user.email ich@x; printf 'live = server/\n' > "$R/.git/reviewrc"
+printf 'eins\n' > "$R/server/a.py"; printf 'eins\n' > "$R/server/b.py"; printf 'auth_token = "%s"\n' "$FALSCH" > "$R/server/geheim.py"; G add -A; GIT_COMMITTER_DATE="$ALT" G commit -m init --date="$ALT"
+HAUPT="$(git -C "$R" symbolic-ref --short HEAD)"; G checkout -b fremd; printf 'fremd\n' > "$R/server/a.py"; printf 'fremd\n' > "$R/server/b.py"; G commit -am fremd
+G checkout "$HAUPT"; printf 'ich\n' > "$R/server/a.py"; GIT_COMMITTER_DATE="$ALT" G commit -am ich --date="$ALT"; track r8 "$(git -C "$R" rev-parse --show-toplevel)/server/a.py"
+G merge fremd; printf 'geloest\n' > "$R/server/a.py"; G add -A; GIT_COMMITTER_EMAIL=ich@x G commit -m merge; rr "$R" --status --seit "$(seit r8)" >/dev/null
+grep -q 'server/a.py' "$T/rr.out" && ok "review: eigene Merge-Aufloesung ist Pflicht" || bad "review: Merge-Aufloesung entgeht dem Gate"
+grep -q 'server/b.py' "$T/rr.out" && bad "review: fremder Teil des Merges faelschlich Pflicht" || ok "review: fremder Teil des Merges zaehlt nicht"
+rm "$R/server/geheim.py"; eq "review: geloeschte Datei mit Geheimnis: kein Beleg ohne Codex-Blick (rc 4)" "$(rr "$R" --basis HEAD)" "4"
 unset CERBERUS_REVIEW_CMD CERBERUS_REVIEW_TMP
 
 # ---------- Optionaler Hook prod-access-audit: protokolliert bei Konfig-Treffer, blockt NIE, no-op ohne Konfig ----------

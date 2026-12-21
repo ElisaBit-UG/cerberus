@@ -98,7 +98,7 @@ Ein Werkzeug, das sich selbst anpasst — **keine** OS-Auswahl nötig. **macOS, 
 git clone <dieses-repo> && cd <dieses-repo>
 bash install.sh
 ```
-Der Installer kopiert die Hook-Dateien nach `~/.claude/{hooks,bin}`, trägt die **drei Kern-Hooks** in `~/.claude/settings.json` ein (mit Sicherung, idempotent, fremde Hooks bleiben unangetastet) und fährt einen Selbsttest (100 Prüfungen in Wegwerf-Repos). Danach **Claude Code neu starten** und `/hooks` prüfen. Rückbau: `bash install.sh --uninstall`. Optionale Zusatz-Hooks siehe oben (`--with-audit`, `--with-memory-commit`).
+Der Installer kopiert die Hook-Dateien nach `~/.claude/{hooks,bin}`, trägt die **drei Kern-Hooks** in `~/.claude/settings.json` ein (mit Sicherung, idempotent, fremde Hooks bleiben unangetastet) und fährt einen Selbsttest (103 Prüfungen in Wegwerf-Repos). Danach **Claude Code neu starten** und `/hooks` prüfen. Rückbau: `bash install.sh --uninstall`. Optionale Zusatz-Hooks siehe oben (`--with-audit`, `--with-memory-commit`).
 
 **Windows:** In **Git Bash** ausführen (nicht PowerShell/CMD). Bash bricht an CRLF — dieses Repo erzwingt LF via `.gitattributes`; der Installer stoppt zusätzlich, falls er CRLF findet, **bevor** er etwas anfasst. Hook-Kommandos werden mit absolutem Pfad und Vorwärtsschrägstrichen eingetragen. Der Selbsttest prüft die Bausteine, nicht das Einhängen in Claude Code — deshalb nach der Installation die Live-Probe unten fahren. (Windows läuft in der CI grün; der Selbsttest überspringt dort nur den Blatt-Symlink-Test, wenn Symlinks ohne Entwicklermodus nicht unterstützt werden.)
 

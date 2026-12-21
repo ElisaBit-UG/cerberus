@@ -56,6 +56,8 @@ if (arg.selbst) {
 // ---------------------------------------------------------------- Wegwerf-Kopie
 const treffer = [];
 for (const [rel, buf] of inhalte) if (buf) for (const g of R.geheimnisse(buf.toString('utf8'))) treffer.push(`  ${rel}:${g.zeile} (${g.art})`);
+// Geloeschte Datei mit Geheimnis: Codex bekaeme sie nie zu sehen, also auch kein Beleg dafuer.
+for (const [rel, buf] of inhalte) if (buf === null) for (const g of R.geheimnisse((R.altInhalt(root, commit, rel) || '').toString('utf8'))) treffer.push(`  ${rel}:${g.zeile} (geloescht, ${g.art})`);
 if (treffer.length) aus(4, 'STOPP: In geaenderten Dateien steckt vermutlich ein Geheimnis. Nichts an Codex geschickt.\n' + treffer.join('\n') +
   '\nGeheimnis entfernen, oder bei Fehlalarm bzw. Schutzbedarf selbst pruefen und eintragen: --selbst "<Grund>"');
 const eltern = [process.env.CERBERUS_REVIEW_TMP, path.join(os.homedir(), 'Worktrees.noindex'), os.tmpdir()].find((p) => p && fs.existsSync(p));

@@ -124,12 +124,12 @@ function schmutzig(root) {
   return [...a, ...nul(gitText(root, ['ls-files', '-o', '--exclude-standard', '-z']))];
 }
 // Was hat diese Sitzung geaendert? Eigene Commits seit dem ersten Schreibzugriff und seitdem beruehrte offene Dateien.
-// Fremde Commits, die nur per pull/merge hereinkommen, zaehlen nicht.
+// Fremde Commits, die nur per pull/merge hereinkommen, zaehlen nicht; von Merges zaehlt (-c), was von allen Eltern abweicht, also die eigene Aufloesung.
 function seitDateien(root, seitMs) {
   const s = new Set(); const ab = seitMs - VORLAUF_MS;
   if (hatHead(root)) {
     let mail = ''; try { mail = gitText(root, ['config', 'user.email']).trim(); } catch { }
-    const format = ['log', '--no-merges', '--no-renames', '--name-only', '-z', '--format=%x01%ce%x00', '--since=' + new Date(ab).toISOString(), 'HEAD'];
+    const format = ['log', '-c', '--no-renames', '--name-only', '-z', '--format=%x01%ce%x00', '--since=' + new Date(ab).toISOString(), 'HEAD'];
     let eigen = false;
     for (const t of nul(gitText(root, format))) {
       const x = t.replace(/^\n+/, ''); if (x.startsWith('\x01')) { eigen = !mail || x.slice(1).trim() === mail; continue; }
