@@ -100,19 +100,28 @@ else {
   befehl = [process.execPath, p];
 }
 const analyse = o.dateien.some((d) => d.klasse === 'analyse');
-const args = [analyse ? 'adversarial-review' : 'review', '--wait', ...(cfg.modell ? ['--model', cfg.modell] : []), '--scope', 'branch', '--base', basis, '--cwd', dir];
+const args = [analyse ? 'adversarial-review' : 'review', '--wait', '--json', ...(cfg.modell ? ['--model', cfg.modell] : []), '--scope', 'branch', '--base', basis, '--cwd', dir];
 if (analyse) args.push('Datenanalyse als Entscheidungsgrundlage. Pruefe neben Codefehlern die Methode: Vorgriff auf spaetere Daten, Trennung von Such- und Pruefdaten, ' +
   'Mehrfachtests, Auswahl der Stichprobe, fehlende Kosten, Umgang mit Luecken, und ob beschriebene Ergebnisse und Schluesse zum Skript passen.');
 const env = {}; for (const k of ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'TEMP', 'TMP', 'CODEX_HOME', 'SystemRoot', 'ComSpec', 'PATHEXT', 'USERPROFILE',
   'APPDATA', 'LOCALAPPDATA', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'CLAUDE_PLUGIN_DATA']) if (process.env[k]) env[k] = process.env[k];   // keine Schluessel aus der Umgebung weiterreichen
 console.log(`Codex prueft (${analyse ? 'Code und Methode' : 'Code'}), das dauert einige Minuten ...`);
 const r = spawnSync(befehl[0], [...befehl.slice(1), ...args], { cwd: dir, env, maxBuffer: 1 << 28, timeout: 45 * 60e3, stdio: ['ignore', 'pipe', 'pipe'] });
-const text = (r.stdout || '').toString();
-const bericht = text.slice(Math.max(0, text.search(/^# Codex .*Review/m))).split(dir + path.sep).join('').split(dir).join('.');
-if (r.error || r.status !== 0 || !/^# Codex .*Review/m.test(text) || bericht.trim().split('\n').filter((z) => z.trim()).length < 3) {
-  const f = ((r.stderr || '').toString() + '\n' + text).trim().split('\n').slice(-12).join('\n');
-  aus(1, `CODEX GESCHEITERT (${r.error ? r.error.message : 'rc ' + r.status}), kein Beleg geschrieben:\n${f}\nBei leerem Guthaben oder abgelaufener Anmeldung: selbst pruefen und eintragen: --selbst "<Grund>"`);
+// --json: nur eine echte Antwort zaehlt. Der Klartext des Plugins meldet auch leere oder kaputte Antworten mit Ueberschrift und rc 0.
+let j = null; try { j = JSON.parse((r.stdout || '').toString()); } catch { }
+const cx = (j && j.codex) || {}; const erg = j && j.result; let bericht = '';
+if (!r.error && r.status === 0 && cx.status === 0) {
+  if (!analyse) bericht = String(cx.stdout || '').trim();
+  else if (erg && typeof erg.summary === 'string' && erg.summary.trim() && Array.isArray(erg.findings)) {
+    bericht = [`Urteil: ${erg.verdict}`, erg.summary, ...erg.findings.map((f) => `\n- [${f.severity}] ${f.title} (${f.file}:${f.line_start}-${f.line_end})\n  ${f.body}\n  Vorschlag: ${f.recommendation || '-'}`),
+      ...(erg.next_steps || []).map((x) => `\nNaechster Schritt: ${x}`)].join('\n');
+  }
 }
+if (!bericht) {
+  const f = ((r.stderr || '').toString() + '\n' + (j ? [cx.stderr, j.parseError].filter(Boolean).join('\n') : (r.stdout || ''))).trim().split('\n').slice(-12).join('\n');
+  aus(1, `CODEX GESCHEITERT (${r.error ? r.error.message : r.status ? 'rc ' + r.status : 'keine brauchbare Antwort'}), kein Beleg geschrieben:\n${f}\nBei leerem Guthaben oder abgelaufener Anmeldung: selbst pruefen und eintragen: --selbst "<Grund>"`);
+}
+bericht = `# Codex: ${args[0]}\n\n` + bericht.split(dir + path.sep).join('').split(dir).join('.');
 const ts = Date.now();
 R.belegSchreiben(o.gem, { ts, art: 'codex', modus: args[0], dateien }, kopien());
 const bf = path.join(R.belegOrdner(), 'berichte'); fs.mkdirSync(bf, { recursive: true, mode: 0o700 });

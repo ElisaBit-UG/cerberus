@@ -137,8 +137,9 @@ function seitDateien(root, seitMs) {
     }
   }
   for (const rel of schmutzig(root)) {
-    let st = null; try { st = fs.lstatSync(path.join(root, rel)); } catch { }
-    if (st && Math.max(st.mtimeMs, st.ctimeMs) >= ab) s.add(rel);
+    let p = path.join(root, rel), st = null;                                   // geloescht: dann zaehlt die Zeit des naechsten Ordners darueber
+    while (!st && p.length >= root.length) { try { st = fs.lstatSync(p); } catch { p = path.dirname(p); } }
+    if (!st || Math.max(st.mtimeMs, st.ctimeMs) >= ab) s.add(rel);
   }
   return [...s];
 }
@@ -146,8 +147,9 @@ function altCommit(root, seitMs) {
   try { return gitText(root, ['rev-list', '-1', '--before=' + new Date(seitMs - VORLAUF_MS).toISOString(), 'HEAD']).trim() || null; } catch { return null; }
 }
 function altInhalt(root, commit, rel) { if (!commit) return null; try { return git(root, ['cat-file', 'blob', commit + ':' + rel]); } catch { return null; } }
-function neuInhalt(root, rel) {                                                // Symlinks nie folgen: das Ziel kann ausserhalb liegen
-  const p = path.join(root, rel); let st; try { st = fs.lstatSync(p); } catch { return null; }
+function neuInhalt(root, rel) {                                                // Symlinks nie folgen, auch nicht im Ordnerpfad: das Ziel kann ausserhalb liegen
+  const p = path.join(root, rel); let st;
+  try { st = fs.lstatSync(p); if (fs.realpathSync(path.dirname(p)) !== path.dirname(path.join(fs.realpathSync(root), rel))) return null; } catch { return null; }
   return st.isFile() ? fs.readFileSync(p) : null;
 }
 const blob = (buf) => buf === null ? 'geloescht' : sha1(Buffer.concat([Buffer.from('blob ' + buf.length + '\0'), buf]));

@@ -16,6 +16,7 @@ safeMain(async () => {
     if (cmd && ev.cwd && isBashWrite(cmd)) root = gitRoot(ev.cwd);
     // Arbeit in anderen Ordnern (`cd <pfad>`, `git -C <pfad>`): nur fuer die Codex-Pflicht gemerkt, das Checks-Gate bleibt wie es war.
     if (cmd && (isBashWrite(cmd) || /\bgit\b[^\n;|&]*\b(commit|merge|cherry-pick|am)\b/.test(cmd))) {
+      if (ev.cwd) { const r = gitRoot(ev.cwd); if (r) auch.add(r); }
       for (const m of cmd.matchAll(/(?:^|[\s;&|(])(?:cd|git\s+-C)\s+("[^"\n]+"|'[^'\n]+'|[^\s;&|()<>]+)/g)) {
         let p = m[1].replace(/^["']|["']$/g, '').replace(/^~(?=\/|$)/, os.homedir()).replace(/^\$HOME(?=\/|$)/, os.homedir());
         if (p.includes('$') || p.startsWith('-')) continue;

@@ -96,8 +96,8 @@ const a=process.argv.slice(2), dir=a[a.indexOf('--cwd')+1], base=a[a.indexOf('--
 fs.rmSync(ziel,{recursive:true,force:true}); fs.cpSync(dir,ziel,{recursive:true});
 fs.writeFileSync(path.join(__dirname,'aufruf.json'),JSON.stringify({a,env:Object.keys(process.env),diff:cp.execFileSync('git',['-C',dir,'diff','--name-only',base,'HEAD']).toString().split('\n').filter(Boolean),commits:cp.execFileSync('git',['-C',dir,'rev-list','--count','HEAD']).toString().trim()}));
 if(fs.existsSync(path.join(__dirname,'kaputt'))){console.log('usage limit reached');process.exit(1)}
-if(fs.existsSync(path.join(__dirname,'leer'))){console.log('nichts');process.exit(0)}
-console.log('# Codex Review\n\nTarget: branch\n\nKeine Funde.');
+const leer=fs.existsSync(path.join(__dirname,'leer')), adv=a[0]==='adversarial-review';
+console.log(JSON.stringify({codex:{status:0,stdout:leer?'':'Keine Funde.',stderr:''},result:adv&&!leer?{verdict:'approve',summary:'Keine Funde.',findings:[],next_steps:[]}:null,parseError:leer?'kaputt':null}));
 JS
 export CERBERUS_REVIEW_CMD="$(node -e 'process.stdout.write(JSON.stringify([process.execPath,process.argv[1]]))' "$T/attrappe.js")"
 mkdir -p "$T/kopien"; export CERBERUS_REVIEW_TMP="$T/kopien"
@@ -150,6 +150,7 @@ eq "review: danach frei" "$(gate r3)" "0"; sage r3 | grep -q 'OHNE Codex' && ok 
 rm "$R/server/neu.py"; printf 'c = 2\n' > "$R/studie/test.py"; printf 'Ergebnis\n' > "$R/studie/bericht.md"
 touch "$T/kaputt"; eq "review: Codex gescheitert = rc 1" "$(rr "$R" --seit "$(seit r3)")" "1"; eq "review: und kein Beleg" "$(gate r3)" "2"; rm "$T/kaputt"
 touch "$T/leer"; eq "review: leere Antwort zaehlt nicht" "$(rr "$R" --seit "$(seit r3)")" "1"; rm "$T/leer"
+printf 'a = 77\n' > "$R/server/bot.py"; mv "$R/studie" "$T/weg"; touch "$T/leer"; eq "review: leere Antwort zaehlt auch ohne Analyse nicht" "$(rr "$R" --seit "$(seit r3)")" "1"; rm "$T/leer"; mv "$T/weg" "$R/studie"
 eq "review: Analyse geprueft" "$(rr "$R" --seit "$(seit r3)")" "0"
 grep -q 'adversarial-review' "$T/aufruf.json" && grep -q 'bericht.md' "$T/aufruf.json" && ok "review: Analyse mit Methodenpruefung und Ergebnistext" || bad "review: Analyse falsch aufgerufen"
 for i in 11 12 13; do printf 'c = %s\n' "$i" > "$R/studie/test.py"; rr "$R" --seit "$(seit r3)" >/dev/null; done
@@ -166,6 +167,14 @@ eq "review: von Hand geschriebener Beleg zaehlt nicht" "$(gate r4)" "2"
 printf '{"session_id":"r5","cwd":"%s","tool_name":"Bash","tool_input":{"command":"cd \\"%s\\" && sed -i s/a/b/ server/a.py"}}' "$T" "$R" | node "$CL/hooks/write-tracker.js"
 eq "review: Arbeit per cd in ein anderes Repo wird erkannt" "$(gate r5)" "2"
 printf 'live server\n' > "$R/.git/reviewrc"; eq "review: kaputte .reviewrc blockt nicht" "$(gate r5)" "0"; sage r5 | grep -q 'nicht pruefbar' && ok "review: kaputte .reviewrc wird gemeldet" || bad "review: kaputte .reviewrc bleibt stumm"
+printf 'live = server/\n' > "$R/.git/reviewrc"; rr "$R" --basis HEAD >/dev/null; track r6 "$R/server/a.py"; eq "review: vor dem Loeschen frei" "$(gate r6)" "0"
+rm "$R/server/a.py"; eq "review: offenes Loeschen von Live-Code blockt" "$(gate r6)" "2"
+mkdir "$T/aussen"; printf 'draussen = 1\n' > "$T/aussen/a.py"; rmdir "$R/server"
+if ln -s "$T/aussen" "$R/server" 2>/dev/null && [ -L "$R/server" ]; then
+  rm -rf "$T/gesehen"; rr "$R" --basis HEAD >/dev/null; [ -e "$T/gesehen/server/a.py" ] && bad "review: Datei hinter Ordner-Symlink ging an Codex" || ok "review: Ordner-Symlink wird nicht verfolgt"
+fi
+printf '{"session_id":"r7","cwd":"%s","tool_name":"Bash","tool_input":{"command":"git cherry-pick abc"}}' "$R" | node "$CL/hooks/write-tracker.js"
+grep -q '"seit":{"' "$CLAUDE_HARNESS_STATE/sessions/r7-writes.json" 2>/dev/null && ok "review: git cherry-pick im aktuellen Ordner wird gemerkt" || bad "review: git cherry-pick entgeht dem Gate"
 unset CERBERUS_REVIEW_CMD CERBERUS_REVIEW_TMP
 
 # ---------- Optionaler Hook prod-access-audit: protokolliert bei Konfig-Treffer, blockt NIE, no-op ohne Konfig ----------
