@@ -1,0 +1,15 @@
+# .reviewrc - schaltet die Codex-Pflicht fuer DIESES Repo ein. Ohne diese Datei ist sie aus.
+# Ablage: als `.reviewrc` in die Repo-Wurzel, oder nur auf diesem Rechner und fuer alle Worktrees: `<repo>/.git/reviewrc`
+# Muster mit Komma trennen: `ordner/` = alles darunter, `**` = beliebig tief, `*.sql` ohne `/` = Dateiname irgendwo.
+
+# Code, der live geht oder Geld bewegt: hier zaehlt schon EINE geaenderte Zeile.
+live = server/, deploy/, *.service, *.timer, *.sql
+
+# Datenanalysen, auf die sich Entscheidungen stuetzen (Skripte und .md mit Ergebnissen): Codex prueft auch die Methode.
+analyse = analyse/
+
+# Uebriger Code: Pflicht erst ab so vielen geaenderten Zeilen seit Beginn der Sitzung.
+zeilen = 50
+
+# Nie an Codex, zusaetzlich zur festen Liste (.env, Schluessel, Datenbanken, CSV, Office, Bilder ...):
+nie = kundendaten/, patienten/

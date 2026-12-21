@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+// review-run [repo] [--seit <ISO-Zeit> | --basis <ref>] [--status] [--selbst "<Grund>"]
+//   laesst Codex die noch ungeprueften Aenderungen eines Repos pruefen und legt danach den signierten Beleg fuer das Stop-Gate ab.
+//   --seit    Aenderungen dieser Sitzung (das Stop-Gate nennt den fertigen Befehl)
+//   --basis   alles gegenueber einem Stand, z. B. vor einem Deploy: --basis origin/main (Standard: Abzweig vom Hauptzweig)
+//   --status  nur zeigen, was offen ist; nichts starten
+//   --selbst  ohne Codex eintragen (Guthaben leer, Datenschutz). Das Gate laesst durch, meldet es dem Menschen aber jedes Mal.
+// Codex sieht NIE das Repo selbst, sondern eine Wegwerf-Kopie: nur Code-Dateien, ohne Verlauf, ohne .env, Schluessel, Daten und Dateien
+// mit erkennbaren Geheimnissen. EHRLICHE GRENZE: Codex laeuft lesend auf diesem Rechner und koennte andere Pfade oeffnen; die Kopie
+// verhindert das nicht, sie gibt nur keinen Anlass dazu. Eine Geheimnis-Suche per Muster findet nicht alles.
+// rc 0 = geprueft oder nichts offen, 1 = offen (--status) bzw. Codex gescheitert, 3 = kein Repo / keine Konfiguration, 4 = Geheimnis im Code, 64 = Aufruf
+const fs = require('fs'); const path = require('path'); const os = require('os'); const { spawnSync, execFileSync } = require('child_process');
+const R = require(path.join(__dirname, '..', 'hooks', 'lib', 'review.js'));
+const GROSS = 400 * 1024, GESAMT = 40 * 1024 * 1024;
+const aus = (rc, t) => { if (t) (rc ? process.stderr : process.stdout).write(t + '\n'); process.exit(rc); };
+
+const arg = { repo: '.' }; const a = process.argv.slice(2); let repoDa = false;
+for (let i = 0; i < a.length; i++) {
+  if (a[i] === '--status') arg.status = true;
+  else if (['--seit', '--basis', '--selbst'].includes(a[i])) { const v = a[++i]; if (v === undefined || v.startsWith('--')) aus(64, `${a[i - 1]} braucht einen Wert`); arg[a[i - 1].slice(2)] = v; }
+  else if (a[i].startsWith('-')) aus(64, `unbekannt: ${a[i]}`);
+  else if (repoDa) aus(64, 'nur ein Repo je Aufruf'); else { arg.repo = a[i]; repoDa = true; }
+}
+if (arg.seit && arg.basis) aus(64, '--seit und --basis schliessen sich aus');
+if (arg.selbst !== undefined && arg.selbst.trim().length < 10) aus(64, '--selbst braucht einen Grund in einem Satz');
+
+let root; try { root = R.gitText(path.resolve(arg.repo), ['rev-parse', '--show-toplevel']).trim(); } catch { aus(3, 'kein Git-Repo: ' + arg.repo); }
+let cfg; try { cfg = R.konfig(root); } catch (e) { aus(3, e.message); }
+if (!cfg) aus(3, 'Keine .reviewrc: Codex-Pflicht ist fuer dieses Repo aus. Vorlage: .reviewrc.example');
+
+let commit, rels;
+if (arg.seit) {
+  const ms = Date.parse(arg.seit); if (!Number.isFinite(ms)) aus(64, '--seit: keine gueltige Zeit');
+  rels = R.seitDateien(root, ms); commit = R.altCommit(root, ms);
+} else {
+  const test = (r) => { try { return R.gitText(root, ['merge-base', 'HEAD', r]).trim(); } catch { return null; } };
+  if (arg.basis) { if (arg.basis.startsWith('-') || !(commit = test(arg.basis))) aus(64, `Basis nicht gefunden: ${arg.basis}`); }
+  else for (const r of ['origin/HEAD', 'origin/main', 'origin/master', 'main', 'master']) if ((commit = test(r))) break;
+  if (!commit && R.hatHead(root)) commit = R.gitText(root, ['rev-parse', 'HEAD']).trim();
+  rels = [...(commit ? R.nul(R.gitText(root, ['diff', '--name-only', '--no-renames', '-z', commit, 'HEAD'])) : []), ...R.schmutzig(root)];
+}
+const o = R.offen(root, cfg, rels, commit);
+if (!o.dateien.length) aus(0, 'Nichts offen: alle geaenderten Code-Dateien sind geprueft.');
+console.log(`Offen in ${path.basename(root)}: ${o.dateien.length} Datei(en), ${o.summe} Zeilen${o.noetig ? '' : ' (unter der Schwelle, keine Pflicht)'}`);
+for (const d of o.dateien) console.log(`  ${d.klasse.padEnd(8)} ${d.rel} (${d.zeilen})`);
+if (arg.status) process.exit(o.noetig ? 1 : 0);
+
+const inhalte = new Map(o.dateien.map((d) => [d.rel, R.neuInhalt(root, d.rel)]));
+const dateien = Object.fromEntries(o.dateien.map((d) => [d.rel, R.blob(inhalte.get(d.rel))]));   // Beleg gilt fuer genau das, was unten kopiert wird
+const kopien = () => [...inhalte].filter(([, b]) => b !== null).map(([, b]) => [R.blob(b), b]);
+if (arg.selbst) {
+  R.belegSchreiben(o.gem, { ts: Date.now(), art: 'eigen', grund: arg.selbst.trim().slice(0, 300), dateien }, kopien());
+  aus(0, 'Eingetragen: selbst geprueft, OHNE Codex. Das Gate laesst durch und sagt es dem Menschen.');
+}
+
+// ---------------------------------------------------------------- Wegwerf-Kopie
+const treffer = [];
+for (const [rel, buf] of inhalte) if (buf) for (const g of R.geheimnisse(buf.toString('utf8'))) treffer.push(`  ${rel}:${g.zeile} (${g.art})`);
+if (treffer.length) aus(4, 'STOPP: In geaenderten Dateien steckt vermutlich ein Geheimnis. Nichts an Codex geschickt.\n' + treffer.join('\n') +
+  '\nGeheimnis entfernen, oder bei Fehlalarm bzw. Schutzbedarf selbst pruefen und eintragen: --selbst "<Grund>"');
+const eltern = [process.env.CERBERUS_REVIEW_TMP, path.join(os.homedir(), 'Worktrees.noindex'), os.tmpdir()].find((p) => p && fs.existsSync(p));
+const dir = fs.realpathSync(fs.mkdtempSync(path.join(eltern, 'cerberus-review-'))); fs.chmodSync(dir, 0o700);
+const windows = process.platform === 'win32';
+function aufraeumen() {
+  if (!windows) try {                                                          // das Codex-Plugin haelt je Ordner einen Broker im Hintergrund offen
+    for (const z of execFileSync('ps', ['-axo', 'pid=,command='], { maxBuffer: 1 << 26 }).toString().split('\n')) {
+      if (z.includes('app-server-broker') && z.includes(dir)) { try { process.kill(parseInt(z, 10)); } catch { } }
+    }
+  } catch { }
+  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); } catch { }
+}
+process.on('exit', aufraeumen); for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => process.exit(130));
+const lege = (rel, buf) => {
+  const p = path.join(dir, rel); if (buf === null) { try { fs.unlinkSync(p); } catch { } return; }
+  fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, buf);
+};
+let summe = 0; const weg = [];
+for (const rel of new Set(R.nul(R.gitText(root, ['ls-files', '-z'])))) {        // Umfeld: getrackter Code, damit Codex Aufrufer und Bibliotheken sieht
+  if (inhalte.has(rel) || R.verboten(cfg, rel) || !R.CODE.test(rel)) continue;
+  const buf = R.neuInhalt(root, rel); if (!buf || buf.length > GROSS || summe + buf.length > GESAMT) continue;
+  if (R.geheimnisse(buf.toString('utf8')).length) { weg.push(rel); continue; }
+  summe += buf.length; lege(rel, buf);
+}
+const g = (...x) => R.git(dir, ['-c', 'user.name=review', '-c', 'user.email=review@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=' + path.join(dir, '.git', 'keine'),
+  '-c', 'core.autocrlf=false', '-c', 'core.excludesFile=', ...x]);
+g('init', '-q', '--template=');
+for (const [rel] of inhalte) { const alt = R.altInhalt(root, commit, rel); if (alt && !R.geheimnisse(alt.toString('utf8')).length) lege(rel, alt); }
+g('add', '-A', '-f'); g('commit', '-q', '--allow-empty', '-m', 'vorher'); const basis = g('rev-parse', 'HEAD').toString().trim();
+for (const [rel, buf] of inhalte) lege(rel, buf);
+g('add', '-A', '-f'); g('commit', '-q', '--allow-empty', '-m', 'nachher');
+if (weg.length) console.log(`Nicht mitgeschickt (moegliches Geheimnis): ${weg.slice(0, 8).join(', ')}${weg.length > 8 ? ` und ${weg.length - 8} weitere` : ''}`);
+
+// ---------------------------------------------------------------- Codex
+let befehl;
+if (process.env.CERBERUS_REVIEW_CMD) befehl = JSON.parse(process.env.CERBERUS_REVIEW_CMD);          // Tests oder anderer Pruefer: ["programm","arg",...]
+else {
+  const basisP = path.join(os.homedir(), '.claude', 'plugins', 'cache', 'openai-codex', 'codex'); let v = []; try { v = fs.readdirSync(basisP); } catch { }
+  const p = v.sort((x, y) => y.localeCompare(x, undefined, { numeric: true })).map((x) => path.join(basisP, x, 'scripts', 'codex-companion.mjs')).find((x) => fs.existsSync(x));
+  if (!p) aus(1, 'Codex-Plugin nicht gefunden. In Claude Code: /codex:setup. Bis dahin selbst pruefen und eintragen: --selbst "<Grund>"');
+  befehl = [process.execPath, p];
+}
+const analyse = o.dateien.some((d) => d.klasse === 'analyse');
+const args = [analyse ? 'adversarial-review' : 'review', '--wait', ...(cfg.modell ? ['--model', cfg.modell] : []), '--scope', 'branch', '--base', basis, '--cwd', dir];
+if (analyse) args.push('Datenanalyse als Entscheidungsgrundlage. Pruefe neben Codefehlern die Methode: Vorgriff auf spaetere Daten, Trennung von Such- und Pruefdaten, ' +
+  'Mehrfachtests, Auswahl der Stichprobe, fehlende Kosten, Umgang mit Luecken, und ob beschriebene Ergebnisse und Schluesse zum Skript passen.');
+const env = {}; for (const k of ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR', 'TEMP', 'TMP', 'CODEX_HOME', 'SystemRoot', 'ComSpec', 'PATHEXT', 'USERPROFILE',
+  'APPDATA', 'LOCALAPPDATA', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'CLAUDE_PLUGIN_DATA']) if (process.env[k]) env[k] = process.env[k];   // keine Schluessel aus der Umgebung weiterreichen
+console.log(`Codex prueft (${analyse ? 'Code und Methode' : 'Code'}), das dauert einige Minuten ...`);
+const r = spawnSync(befehl[0], [...befehl.slice(1), ...args], { cwd: dir, env, maxBuffer: 1 << 28, timeout: 45 * 60e3, stdio: ['ignore', 'pipe', 'pipe'] });
+const text = (r.stdout || '').toString();
+const bericht = text.slice(Math.max(0, text.search(/^# Codex .*Review/m))).split(dir + path.sep).join('').split(dir).join('.');
+if (r.error || r.status !== 0 || !/^# Codex .*Review/m.test(text) || bericht.trim().split('\n').filter((z) => z.trim()).length < 3) {
+  const f = ((r.stderr || '').toString() + '\n' + text).trim().split('\n').slice(-12).join('\n');
+  aus(1, `CODEX GESCHEITERT (${r.error ? r.error.message : 'rc ' + r.status}), kein Beleg geschrieben:\n${f}\nBei leerem Guthaben oder abgelaufener Anmeldung: selbst pruefen und eintragen: --selbst "<Grund>"`);
+}
+const ts = Date.now();
+R.belegSchreiben(o.gem, { ts, art: 'codex', modus: args[0], dateien }, kopien());
+const bf = path.join(R.belegOrdner(), 'berichte'); fs.mkdirSync(bf, { recursive: true, mode: 0o700 });
+const datei = path.join(bf, `${new Date(ts).toISOString().replace(/[:.]/g, '-')}-${path.basename(root).replace(/[^\w.-]/g, '_')}.md`); fs.writeFileSync(datei, bericht, { mode: 0o600 });
+console.log('\n' + bericht.trim() + `\n\nBeleg geschrieben. Bericht: ${datei}`);
+console.log(`Runde ${o.runden + 1} von hoechstens ${R.RUNDEN_MAX}. Der Beleg heisst: Codex hat diesen Stand gesehen, nicht: er ist fehlerfrei. Jeden Fund selbst nachpruefen.`);

@@ -41,7 +41,27 @@ Der Beleg hängt am **Inhalt** aller Dateien (nicht am Commit) — ein Commit de
 
 **Aber ehrlich:** Ein Red-Team hat gezeigt, dass eine Bash-Kommandozeile nicht sicher per Textmuster prüfbar ist, und das Secret liegt in einer Datei, die derselbe Nutzer — und damit der Agent — lesen kann. Ein **entschlossener** Agent könnte das Secret lesen und mitsignieren. Das lokale Gate stoppt Versehen und den bequemen Weg zuverlässig; es ist **kein Bollwerk** gegen einen Agenten, der es gezielt aushebeln will. Die harte Durchsetzung für alle leistet nur eine **externe Instanz** (z. B. CI auf GitHub, die die Checks selbst fährt) — das Gate und CI ergänzen sich.
 
-Dieses Repo führt genau so eine CI vor: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) fährt bei jedem Push/PR Installation + den 47er-Selbsttest + einen `checks-run`-Dogfood auf **ubuntu und macOS** — „grün" ist damit **extern erzwungen**, nicht nur lokal behauptet (und zugleich cross-OS bewiesen). Dasselbe Muster übernimmt jedes Projekt für seine eigene `.checksrc`: eine CI, die im Repo `bash install.sh` fährt und danach `~/.claude/bin/checks-run .` — dann gilt „nur grün darf durch" auch dort, wo das lokale Gate endet.
+Dieses Repo führt genau so eine CI vor: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) fährt bei jedem Push/PR Installation + den Selbsttest + einen `checks-run`-Dogfood auf **ubuntu und macOS** — „grün" ist damit **extern erzwungen**, nicht nur lokal behauptet (und zugleich cross-OS bewiesen). Dasselbe Muster übernimmt jedes Projekt für seine eigene `.checksrc`: eine CI, die im Repo `bash install.sh` fährt und danach `~/.claude/bin/checks-run .` — dann gilt „nur grün darf durch" auch dort, wo das lokale Gate endet.
+
+## Codex-Pflicht: zweite Prüfung für Code, der zählt (opt-in je Repo)
+Grüne Tests sagen nicht, ob die Logik stimmt. In Repos mit einer `.reviewrc` verlangt das Stop-Gate deshalb zusätzlich, dass **Codex den aktuellen Stand gesehen hat**. Ohne diese Datei ändert sich nichts.
+
+| In der `.reviewrc` | Wann ist Codex Pflicht? |
+|---|---|
+| `live = server/, *.sql` | ab **einer** geänderten Zeile |
+| `analyse = analyse/` | ab einer geänderten Zeile, auch bei `.md` mit Ergebnissen; Codex prüft zusätzlich die Methode |
+| `zeilen = 50` | übriger Code erst ab so vielen geänderten Zeilen in der Sitzung |
+| `nie = kundendaten/` | geht nie an Codex, zusätzlich zur festen Liste |
+
+Vorlage: [`.reviewrc.example`](.reviewrc.example). Soll sie nur auf deinem Rechner gelten und für alle Worktrees, lege sie als `<repo>/.git/reviewrc` ab.
+
+- **Prüfen:** `~/.claude/bin/review-run --seit <Zeit> <repo>` (den fertigen Befehl nennt das Gate), vor einem Deploy `review-run --basis origin/main`, nur nachsehen mit `--status`. Braucht das Codex-Plugin für Claude Code.
+- **Was zählt:** eigene Commits und offene Änderungen dieser Sitzung. Fremde Commits aus einem Pull zählen nicht. Belege gelten je Dateiinhalt und in allen Worktrees.
+- **Keine Endlosschleife:** Nach 3 Codex-Runden am selben Code in 6 Stunden blockt das Gate nicht weiter, sondern zeigt dir den ungeprüften Rest. Dazu gilt die Grenze von 3 Blocks je Sitzung.
+- **Codex geht nicht** (Guthaben, Datenschutz)? `review-run --selbst "<Grund>"`. Das Gate lässt durch, schreibt dir aber jedes Mal „OHNE Codex“ hin.
+
+**Datenschutz:** Codex schickt an OpenAI, was es liest. Es bekommt nur eine Wegwerf-Kopie: Code-Dateien ohne Git-Verlauf, ohne `.env`, Schlüssel, Datenbanken, CSV, Office-Dateien und Bilder. Dateien mit erkennbaren Geheimnissen bleiben weg; steckt eines im geänderten Code, startet Codex gar nicht. Schlüssel aus der Umgebung werden nicht weitergereicht.
+**Grenze:** Codex läuft lesend auf deinem Rechner und könnte andere Pfade öffnen. Die Mustersuche findet auch nicht jedes Geheimnis. Repos mit echten Patienten- oder Kundendaten deshalb nicht einschalten, solange die Daten auf demselben Rechner liegen. Der Beleg heißt „Codex hat es gesehen“, nicht „fehlerfrei“.
 
 ## Was es NICHT tut
 - Es verhindert keine Commits oder Pushes; es ist kein Git-Hook und kein CI.
@@ -78,7 +98,7 @@ Ein Werkzeug, das sich selbst anpasst — **keine** OS-Auswahl nötig. **macOS, 
 git clone <dieses-repo> && cd <dieses-repo>
 bash install.sh
 ```
-Der Installer kopiert die Hook-Dateien nach `~/.claude/{hooks,bin}`, trägt die **drei Kern-Hooks** in `~/.claude/settings.json` ein (mit Sicherung, idempotent, fremde Hooks bleiben unangetastet) und fährt einen Selbsttest (51 Prüfungen in Wegwerf-Repos). Danach **Claude Code neu starten** und `/hooks` prüfen. Rückbau: `bash install.sh --uninstall`. Optionale Zusatz-Hooks siehe oben (`--with-audit`, `--with-memory-commit`).
+Der Installer kopiert die Hook-Dateien nach `~/.claude/{hooks,bin}`, trägt die **drei Kern-Hooks** in `~/.claude/settings.json` ein (mit Sicherung, idempotent, fremde Hooks bleiben unangetastet) und fährt einen Selbsttest (95 Prüfungen in Wegwerf-Repos). Danach **Claude Code neu starten** und `/hooks` prüfen. Rückbau: `bash install.sh --uninstall`. Optionale Zusatz-Hooks siehe oben (`--with-audit`, `--with-memory-commit`).
 
 **Windows:** In **Git Bash** ausführen (nicht PowerShell/CMD). Bash bricht an CRLF — dieses Repo erzwingt LF via `.gitattributes`; der Installer stoppt zusätzlich, falls er CRLF findet, **bevor** er etwas anfasst. Hook-Kommandos werden mit absolutem Pfad und Vorwärtsschrägstrichen eingetragen. Der Selbsttest prüft die Bausteine, nicht das Einhängen in Claude Code — deshalb nach der Installation die Live-Probe unten fahren. (Windows läuft in der CI grün; der Selbsttest überspringt dort nur den Blatt-Symlink-Test, wenn Symlinks ohne Entwicklermodus nicht unterstützt werden.)
 

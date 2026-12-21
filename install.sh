@@ -30,7 +30,7 @@ command -v node >/dev/null 2>&1 || die "node fehlt (mindestens v18): https://nod
 command -v git  >/dev/null 2>&1 || die "git fehlt"
 NODE_MAJOR="$(node -e 'process.stdout.write(String(process.versions.node.split(".")[0]))')"
 [ "$NODE_MAJOR" -ge 18 ] 2>/dev/null || die "node v$NODE_MAJOR ist zu alt (mindestens v18)"
-for f in hooks/lib/hook-io.js hooks/stop-gate.js hooks/write-tracker.js hooks/state-guard.js hooks/prod-access-audit.js hooks/memory-commit.js bin/checks-run bin/journal settings-merge.js selftest.sh; do
+for f in hooks/lib/hook-io.js hooks/stop-gate.js hooks/write-tracker.js hooks/state-guard.js hooks/prod-access-audit.js hooks/memory-commit.js hooks/lib/review.js bin/checks-run bin/journal bin/review-run settings-merge.js selftest.sh; do
   [ -f "$HERE/$f" ] || die "Paket unvollstaendig: $f fehlt"
   # Bash und die Hooks brechen an Windows-Zeilenenden. Das Repo erzwingt LF per /.gitattributes; wer das Paket
   # VOR dieser Regel oder mit einem alten Checkout geholt hat, bekommt CRLF. Dann hier stoppen, BEVOR irgendetwas
@@ -48,7 +48,7 @@ if [ "$DO_UNINSTALL" = 1 ]; then
   if [ -f "$CL/settings.json" ]; then
     node "$HERE/settings-merge.js" "$CL/settings.json" --remove || die "Hook-Eintraege NICHT entfernt - Dateien bleiben aktiv; settings.json zuerst reparieren"
   fi
-  for f in hooks/lib/hook-io.js hooks/stop-gate.js hooks/write-tracker.js hooks/state-guard.js hooks/prod-access-audit.js hooks/memory-commit.js bin/checks-run bin/journal; do
+  for f in hooks/lib/hook-io.js hooks/stop-gate.js hooks/write-tracker.js hooks/state-guard.js hooks/prod-access-audit.js hooks/memory-commit.js hooks/lib/review.js bin/checks-run bin/journal bin/review-run; do
     [ -f "$CL/$f" ] && { mv "$CL/$f" "$CL/$f.entfernt-harness-$TS"; say "stillgelegt: $CL/$f"; }
   done
   say "Rueckbau fertig. Zustand unter $CL/state bleibt liegen (loeschbar). Claude Code neu starten."
@@ -70,13 +70,15 @@ put() {  # $1=relativer Pfad : kopieren, vorhandene abweichende Datei vorher sic
   cp "$src" "$dst" || die "Kopieren von $1 gescheitert"
   say "installiert: $1"
 }
-put hooks/lib/hook-io.js; put hooks/stop-gate.js; put hooks/write-tracker.js; put hooks/state-guard.js
+put hooks/lib/hook-io.js; put hooks/lib/review.js; put bin/review-run; put hooks/stop-gate.js; put hooks/write-tracker.js; put hooks/state-guard.js
 put hooks/prod-access-audit.js; put hooks/memory-commit.js; put bin/checks-run; put bin/journal
-chmod +x "$CL/bin/checks-run" "$CL/bin/journal" 2>/dev/null || true
+chmod +x "$CL/bin/checks-run" "$CL/bin/journal" "$CL/bin/review-run" 2>/dev/null || true
 node "$HERE/settings-merge.js" "$CL/settings.json" $MERGE_FLAGS || die "settings.json nicht angepasst (siehe Meldung oben) - Dateien sind kopiert, Hooks NICHT aktiv"
 case "$MERGE_FLAGS" in *--with-audit*) say "Optional-Hook prod-access-audit AKTIV - Prod-Muster setzen via \$HARNESS_PROD_PATTERN oder ~/.claude/harness-audit.conf (sonst no-op)";; esac
 case "$MERGE_FLAGS" in *--with-memory-commit*) say "Optional-Hook memory-commit AKTIV - wirkt nur auf ein Memory-Git-Repo (\$CLAUDE_HARNESS_MEMORY_REPO oder ~/.claude/memory)";; esac
 say "CLI 'journal' installiert (Lauf-Zustand, ueberlebt Prozesstod): ~/.claude/bin/journal - kein Hook, wird manuell/vom Agenten aufgerufen (journal start|checkpoint|resume ...)."
+
+say "CLI 'review-run' installiert (Codex-Pflicht): wirkt nur in Repos mit .reviewrc, Vorlage .reviewrc.example"
 
 say "Selbsttest ..."
 if bash "$HERE/selftest.sh"; then

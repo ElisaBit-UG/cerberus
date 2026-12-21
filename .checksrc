@@ -4,6 +4,7 @@ set -u
 rc=0
 # JS-Syntax
 while IFS= read -r -d '' f; do node --check "$f" || { echo "JS-SYNTAX $f"; rc=1; }; done < <(git ls-files -z '*.js')
+for f in bin/journal bin/review-run; do node --check - < "$f" || { echo "JS-SYNTAX $f"; rc=1; }; done
 # Shell-Syntax (+ CRLF-Fruehwarnung)
 while IFS= read -r -d '' f; do
   grep -q $'\r' "$f" && { echo "CRLF $f (autocrlf? siehe .gitattributes)"; rc=1; continue; }

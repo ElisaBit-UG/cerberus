@@ -28,7 +28,7 @@ hashof(){ node -e 'process.stdout.write(require(process.argv[2]).treeHash(proces
 # der, den das Gate sucht (dann blockt es aus "keine Checks" statt "unsigniert").
 keyof() { node -e 'const cp=require("child_process"),fs=require("fs"),c=require("crypto");const top=cp.execFileSync("git",["-C",process.argv[1],"rev-parse","--show-toplevel"],{encoding:"utf8"}).trim();process.stdout.write(c.createHash("sha1").update(fs.realpathSync(top)).digest("hex"))' "$1"; }
 
-for f in hooks/lib/hook-io.js hooks/stop-gate.js hooks/write-tracker.js hooks/state-guard.js hooks/prod-access-audit.js hooks/memory-commit.js bin/checks-run bin/journal; do
+for f in hooks/lib/hook-io.js hooks/stop-gate.js hooks/write-tracker.js hooks/state-guard.js hooks/prod-access-audit.js hooks/memory-commit.js hooks/lib/review.js bin/checks-run bin/journal bin/review-run; do
   [ -f "$CL/$f" ] || { echo "  ROT   fehlt: $CL/$f"; exit 1; }
 done
 node -e 'require(process.argv[1])' "$CL/hooks/lib/hook-io.js" 2>/dev/null && ok "hook-io.js laedt" || bad "hook-io.js laedt nicht"
@@ -88,6 +88,84 @@ eq "Fake-Evidenz mit falscher Signatur -> Gate blockt" "$(gate sh)" "2"
 ( cd "$R" && printf 'exit 0\n' > .checksrc; bash "$CL/bin/checks-run" . >/dev/null 2>&1 )
 eq "echte checks-run erzeugt gueltig signierte Evidenz -> Gate laesst durch" "$(gate sh)" "0"
 [ -f "$CLAUDE_HARNESS_STATE/.gate-secret" ] && ok "Signatur-Secret angelegt" || bad "Secret fehlt"
+
+# ---------- Codex-Pflicht (.reviewrc): opt-in, Schwelle, Datenschutz, Runden-Obergrenze. Codex wird durch eine Attrappe ersetzt ----------
+cat > "$T/attrappe.js" <<'JS'
+const fs=require('fs'),path=require('path'),cp=require('child_process');
+const a=process.argv.slice(2), dir=a[a.indexOf('--cwd')+1], base=a[a.indexOf('--base')+1], ziel=path.join(__dirname,'gesehen');
+fs.rmSync(ziel,{recursive:true,force:true}); fs.cpSync(dir,ziel,{recursive:true});
+fs.writeFileSync(path.join(__dirname,'aufruf.json'),JSON.stringify({a,env:Object.keys(process.env),diff:cp.execFileSync('git',['-C',dir,'diff','--name-only',base,'HEAD']).toString().split('\n').filter(Boolean),commits:cp.execFileSync('git',['-C',dir,'rev-list','--count','HEAD']).toString().trim()}));
+if(fs.existsSync(path.join(__dirname,'kaputt'))){console.log('usage limit reached');process.exit(1)}
+if(fs.existsSync(path.join(__dirname,'leer'))){console.log('nichts');process.exit(0)}
+console.log('# Codex Review\n\nTarget: branch\n\nKeine Funde.');
+JS
+export CERBERUS_REVIEW_CMD="$(node -e 'process.stdout.write(JSON.stringify([process.execPath,process.argv[1]]))' "$T/attrappe.js")"
+mkdir -p "$T/kopien"; export CERBERUS_REVIEW_TMP="$T/kopien"
+rr()    { node "$CL/bin/review-run" "$@" >"$T/rr.out" 2>&1; echo $?; }
+sage()  { printf '{"session_id":"%s"}' "$1" | node "$CL/hooks/stop-gate.js" 2>/dev/null; }
+seit()  { node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1]));process.stdout.write(new Date(Object.values(j.seit)[0]).toISOString())' "$CLAUDE_HARNESS_STATE/sessions/$1-writes.json"; }
+viele() { node -e 'let s="";for(let i=0;i<+process.argv[1];i++)s+=process.argv[2]+" = "+i+"\n";process.stdout.write(s)' "$1" "$2"; }
+ALT="2020-01-01T00:00:00Z"
+R="$T/review repo"; mkdir -p "$R/server" "$R/lib" "$R/studie"; ginit "$R"; git -C "$R" config user.email t@t
+printf 'a = 1\n' > "$R/server/bot.py"; printf 'b = 1\n' > "$R/lib/hilfe.py"; printf 'c = 1\n' > "$R/studie/test.py"; printf 'KEY=geheim\n' > "$R/.env"; printf 'name,krank\n' > "$R/server/personen.csv"
+printf 'api_key = "abcd1234abcd1234abcd"\n' > "$R/lib/alt.py"
+G add -A -f; GIT_COMMITTER_DATE="$ALT" G commit -m init --date="$ALT"
+RR="$(git -C "$R" rev-parse --show-toplevel)"
+track r1 "$RR/server/bot.py"; printf 'a = 2\n' > "$R/server/bot.py"
+eq "review: ohne .reviewrc keine Pflicht" "$(gate r1)" "0"
+eq "review-run ohne .reviewrc: rc 3" "$(rr "$R")" "3"
+printf 'live = server/, *.sql  # Kommentar\nanalyse = studie/\nzeilen = 50\nnie = intern/\n' > "$R/.git/reviewrc"
+eq "review: eine Zeile Live-Code blockt" "$(gate r1)" "2"
+grep -q 'review-run --seit' "$T/gate.err" && ok "review: Meldung nennt den Befehl" || bad "review: Befehl fehlt"
+grep -q 'checks-run' "$T/gate.err" && bad "review: Meldung verlangt faelschlich Checks" || ok "review: Meldung verlangt keine Checks"
+eq "review-run --status: offen = rc 1" "$(rr "$R" --status --seit "$(seit r1)")" "1"
+eq "review-run mit --seit: rc 0" "$(OPENAI_API_KEY=x MEIN_TOKEN=y rr "$R" --seit "$(seit r1)")" "0"
+eq "review: danach laesst das Gate durch" "$(gate r1)" "0"
+eq "review: der Diff enthaelt nur die geaenderte Datei" "$(node -p 'require(process.argv[1]).diff.join()' "$T/aufruf.json")" "server/bot.py"
+eq "review: Kopie ohne Verlauf (genau 2 Commits)" "$(node -p 'require(process.argv[1]).commits' "$T/aufruf.json")" "2"
+{ [ -e "$T/gesehen/.env" ] || [ -e "$T/gesehen/server/personen.csv" ]; } && bad "review: .env oder Daten gingen an Codex" || ok "review: .env und CSV gehen nie an Codex"
+[ -e "$T/gesehen/lib/alt.py" ] && bad "review: Datei mit Schluessel ging als Umfeld an Codex" || ok "review: Umfeld-Datei mit Schluessel bleibt weg"
+[ -e "$T/gesehen/lib/hilfe.py" ] && ok "review: uebriger Code ist als Umfeld da" || bad "review: Umfeld fehlt"
+grep -qE 'MEIN_TOKEN|OPENAI_API_KEY' "$T/aufruf.json" && bad "review: Umgebungs-Schluessel weitergereicht" || ok "review: keine Schluessel aus der Umgebung"
+[ -z "$(ls -A "$T/kopien")" ] && ok "review: Wegwerf-Kopie ist geloescht" || bad "review: Kopie blieb liegen"
+G add -A; G commit -m "gleicher Inhalt"; eq "review: Commit desselben Inhalts entwertet nichts" "$(gate r1)" "0"
+printf 'a = 3\n' > "$R/server/bot.py"; G commit -am drei; eq "review: neue Live-Zeile blockt auch nach dem Commit" "$(gate r1)" "2"
+WT="$T/review wt"; G worktree add "$WT" -b zweig; track r2 "$(git -C "$WT" rev-parse --show-toplevel)/server/bot.py"
+printf 'a = 2\n' > "$WT/server/bot.py"; eq "review: Beleg gilt auch im anderen Worktree" "$(gate r2)" "0"
+printf 'a = 9\n' > "$WT/server/bot.py"; eq "review: Konfiguration gilt auch im anderen Worktree" "$(gate r2)" "2"
+track r3 "$RR/lib/hilfe.py"; G add -A; G commit -m x; rr "$R" --seit "$(seit r3)" >/dev/null
+printf 'b = 2\n' > "$R/lib/hilfe.py"; eq "review: kleine Aenderung an uebrigem Code ist frei" "$(gate r3)" "0"
+viele 60 b > "$R/lib/hilfe.py"; eq "review: ab 50 Zeilen blockt es" "$(gate r3)" "2"
+rr "$R" --seit "$(seit r3)" >/dev/null; eq "review: geprueft, frei" "$(gate r3)" "0"
+{ viele 60 b; echo 'z = 1'; } > "$R/lib/hilfe.py"; eq "review: kleine Korrektur nach der Pruefung loest nichts aus" "$(gate r3)" "0"
+printf '# Text\n' > "$R/server/LIES.md"; printf 'x\n' > "$R/server/neu.csv"; eq "review: Texte und Daten sind keine Pflicht" "$(gate r3)" "0"
+printf 'token = "abcd1234efgh5678ijkl"\nauth_token = "abcd1234efgh5678ijkl"\n' > "$R/server/neu.py"
+rm -f "$T/aufruf.json"; eq "review: Geheimnis im geaenderten Code stoppt (rc 4)" "$(rr "$R" --seit "$(seit r3)")" "4"
+[ -e "$T/aufruf.json" ] && bad "review: Codex lief trotz Geheimnis" || ok "review: Codex wurde nicht gestartet"
+grep -q 'abcd1234efgh' "$T/rr.out" && bad "review: Geheimnis in der Ausgabe" || ok "review: Ausgabe nennt nur Datei und Zeile"
+eq "review: --selbst ohne Grund wird abgelehnt" "$(rr "$R" --selbst kurz)" "64"
+eq "review: --selbst mit Grund" "$(rr "$R" --seit "$(seit r3)" --selbst "Codex-Guthaben leer, selbst gelesen")" "0"
+eq "review: danach frei" "$(gate r3)" "0"; sage r3 | grep -q 'OHNE Codex' && ok "review: der Mensch sieht 'OHNE Codex'" || bad "review: Hinweis fehlt"
+rm "$R/server/neu.py"; printf 'c = 2\n' > "$R/studie/test.py"; printf 'Ergebnis\n' > "$R/studie/bericht.md"
+touch "$T/kaputt"; eq "review: Codex gescheitert = rc 1" "$(rr "$R" --seit "$(seit r3)")" "1"; eq "review: und kein Beleg" "$(gate r3)" "2"; rm "$T/kaputt"
+touch "$T/leer"; eq "review: leere Antwort zaehlt nicht" "$(rr "$R" --seit "$(seit r3)")" "1"; rm "$T/leer"
+eq "review: Analyse geprueft" "$(rr "$R" --seit "$(seit r3)")" "0"
+grep -q 'adversarial-review' "$T/aufruf.json" && grep -q 'bericht.md' "$T/aufruf.json" && ok "review: Analyse mit Methodenpruefung und Ergebnistext" || bad "review: Analyse falsch aufgerufen"
+for i in 11 12 13; do printf 'c = %s\n' "$i" > "$R/studie/test.py"; rr "$R" --seit "$(seit r3)" >/dev/null; done
+printf 'c = 99\n' > "$R/studie/test.py"; eq "review: nach 3 Runden kein weiterer Block" "$(gate r3)" "0"
+sage r3 | grep -q 'NICHT geprueft' && ok "review: der Mensch sieht den ungeprueften Rest" || bad "review: Hinweis nach 3 Runden fehlt"
+R2="$R"; R="$T/fremd"; mkdir -p "$R/server"; ginit "$R"; git -C "$R" config user.email ich@x; printf 'live = server/\n' > "$R/.git/reviewrc"; printf 'eins\n' > "$R/server/a.py"; G add -A; GIT_COMMITTER_DATE="$ALT" G commit -m init --date="$ALT"
+track r4 "$(git -C "$R" rev-parse --show-toplevel)/server/a.py"; printf 'zwei\n' > "$R/server/a.py"; G commit -am "von jemand anderem"
+eq "review: hereingeholte fremde Commits sind nicht meine Pflicht" "$(gate r4)" "0"
+eq "review: --basis erfasst sie trotzdem (vor Deploy)" "$(rr "$R" --basis HEAD~1 --status)" "1"
+KEYR="$(node -e 'const R=require(process.argv[1]);const p=require("path");process.stdout.write(p.join(R.belegOrdner(),require("crypto").createHash("sha1").update(R.gemeinsam(process.argv[2])).digest("hex")+".json"))' "$CL/hooks/lib/review.js" "$R")"
+printf 'drei\n' > "$R/server/a.py"; mkdir -p "$(dirname "$KEYR")"
+node -e 'const R=require(process.argv[1]),fs=require("fs");const e=[{ts:Date.now(),art:"codex",dateien:{"server/a.py":R.blob(fs.readFileSync(process.argv[2]+"/server/a.py"))}}];fs.writeFileSync(process.argv[3],JSON.stringify({eintraege:e,sig:"ab".repeat(32)}))' "$CL/hooks/lib/review.js" "$R" "$KEYR"
+eq "review: von Hand geschriebener Beleg zaehlt nicht" "$(gate r4)" "2"
+printf '{"session_id":"r5","cwd":"%s","tool_name":"Bash","tool_input":{"command":"cd \\"%s\\" && sed -i s/a/b/ server/a.py"}}' "$T" "$R" | node "$CL/hooks/write-tracker.js"
+eq "review: Arbeit per cd in ein anderes Repo wird erkannt" "$(gate r5)" "2"
+printf 'live server\n' > "$R/.git/reviewrc"; eq "review: kaputte .reviewrc blockt nicht" "$(gate r5)" "0"; sage r5 | grep -q 'nicht pruefbar' && ok "review: kaputte .reviewrc wird gemeldet" || bad "review: kaputte .reviewrc bleibt stumm"
+unset CERBERUS_REVIEW_CMD CERBERUS_REVIEW_TMP
 
 # ---------- Optionaler Hook prod-access-audit: protokolliert bei Konfig-Treffer, blockt NIE, no-op ohne Konfig ----------
 # Audit-Ordner via $CLAUDE_HARNESS_AUDIT_DIR umlenken (portabel — funktioniert auch dort,

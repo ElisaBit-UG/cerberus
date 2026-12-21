@@ -32,7 +32,7 @@ jobs:
       # (genau der Windows-Stolperstein — bash bricht an CRLF).
       - name: Zeilenenden (LF)
         run: |
-          if git grep -I -l $'\r' -- '*.sh' '*.js' bin .checksrc .checksrc.example 2>/dev/null | grep .; then
+          if git grep -I -l $'\r' -- '*.sh' '*.js' bin .checksrc .checksrc.example .reviewrc.example 2>/dev/null | grep .; then
             echo "CRLF gefunden — .gitattributes greift nicht"; exit 1
           fi
           echo "alle LF"

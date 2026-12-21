@@ -2,6 +2,8 @@
 *.sh          text eol=lf
 bin/checks-run text eol=lf
 bin/journal   text eol=lf
+bin/review-run text eol=lf
+.reviewrc.example text eol=lf
 .checksrc     text eol=lf
 .checksrc.example text eol=lf
 *.js          text eol=lf

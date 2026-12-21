@@ -130,6 +130,8 @@ function evidenceValid(evd) {
   try { a = Buffer.from(evd.sig, 'hex'); b = Buffer.from(evidenceSig(evd.root, evd.treeHash, !!evd.green), 'hex'); } catch { return false; }
   return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+// Allgemeine Signatur mit demselben Maschinen-Secret (Review-Belege, hooks/lib/review.js).
+function hmac(text) { return crypto.createHmac('sha256', gateSecret()).update('review\0' + text).digest('hex'); }
 function appendJsonl(file, obj) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, JSON.stringify(obj) + '\n');
@@ -139,4 +141,4 @@ function safeMain(fn) {
     .then(fn)
     .catch((e) => { process.stderr.write(`[hook-fehler, fail-open] ${e.message}\n`); process.exit(0); });
 }
-module.exports = { readStdinJson, gitRoot, isCodeRepo, treeHash, stateDir, appendJsonl, safeMain, BASH_WRITE_PATTERN, isBashWrite, gateSecretPath, evidenceSig, evidenceValid };
+module.exports = { readStdinJson, gitRoot, isCodeRepo, treeHash, stateDir, appendJsonl, safeMain, BASH_WRITE_PATTERN, isBashWrite, gateSecretPath, evidenceSig, evidenceValid, hmac };
