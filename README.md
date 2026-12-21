@@ -60,7 +60,7 @@ Vorlage: [`.reviewrc.example`](.reviewrc.example). Soll sie nur auf deinem Rechn
 - **Keine Endlosschleife:** Nach 3 Codex-Runden am selben Code in 6 Stunden blockt das Gate nicht weiter, sondern zeigt dir den ungeprüften Rest. Dazu gilt die Grenze von 3 Blocks je Sitzung.
 - **Codex geht nicht** (Guthaben, Datenschutz)? `review-run --selbst "<Grund>"`. Das Gate lässt durch, schreibt dir aber jedes Mal „OHNE Codex“ hin.
 
-**Datenschutz:** Codex schickt an OpenAI, was es liest. Es bekommt nur eine Wegwerf-Kopie: Code-Dateien ohne Git-Verlauf, ohne `.env`, Schlüssel, Datenbanken, CSV, Office-Dateien und Bilder. Dateien mit erkennbaren Geheimnissen bleiben weg; steckt eines im geänderten Code, startet Codex gar nicht. Schlüssel aus der Umgebung werden nicht weitergereicht.
+**Datenschutz:** Codex schickt an OpenAI, was es liest. Es bekommt nur eine Wegwerf-Kopie: Code-Dateien ohne Git-Verlauf, ohne `.env`, Schlüssel, Datenbanken, CSV, JSON-Daten, Office-Dateien und Bilder. Geprüft wird nur, was nach Endung (oder `#!` am Anfang) Code ist, dazu Texte in Analyse-Ordnern. Dateien mit erkennbaren Geheimnissen bleiben weg; steckt eines im geänderten Code, startet Codex gar nicht. Schlüssel aus der Umgebung werden nicht weitergereicht.
 **Grenze:** Codex läuft lesend auf deinem Rechner und könnte andere Pfade öffnen. Die Mustersuche findet auch nicht jedes Geheimnis. Repos mit echten Patienten- oder Kundendaten deshalb nicht einschalten, solange die Daten auf demselben Rechner liegen. Der Beleg heißt „Codex hat es gesehen“, nicht „fehlerfrei“.
 
 ## Was es NICHT tut
@@ -98,7 +98,7 @@ Ein Werkzeug, das sich selbst anpasst — **keine** OS-Auswahl nötig. **macOS, 
 git clone <dieses-repo> && cd <dieses-repo>
 bash install.sh
 ```
-Der Installer kopiert die Hook-Dateien nach `~/.claude/{hooks,bin}`, trägt die **drei Kern-Hooks** in `~/.claude/settings.json` ein (mit Sicherung, idempotent, fremde Hooks bleiben unangetastet) und fährt einen Selbsttest (103 Prüfungen in Wegwerf-Repos). Danach **Claude Code neu starten** und `/hooks` prüfen. Rückbau: `bash install.sh --uninstall`. Optionale Zusatz-Hooks siehe oben (`--with-audit`, `--with-memory-commit`).
+Der Installer kopiert die Hook-Dateien nach `~/.claude/{hooks,bin}`, trägt die **drei Kern-Hooks** in `~/.claude/settings.json` ein (mit Sicherung, idempotent, fremde Hooks bleiben unangetastet) und fährt einen Selbsttest (108 Prüfungen in Wegwerf-Repos). Danach **Claude Code neu starten** und `/hooks` prüfen. Rückbau: `bash install.sh --uninstall`. Optionale Zusatz-Hooks siehe oben (`--with-audit`, `--with-memory-commit`).
 
 **Windows:** In **Git Bash** ausführen (nicht PowerShell/CMD). Bash bricht an CRLF — dieses Repo erzwingt LF via `.gitattributes`; der Installer stoppt zusätzlich, falls er CRLF findet, **bevor** er etwas anfasst. Hook-Kommandos werden mit absolutem Pfad und Vorwärtsschrägstrichen eingetragen. Der Selbsttest prüft die Bausteine, nicht das Einhängen in Claude Code — deshalb nach der Installation die Live-Probe unten fahren. (Windows läuft in der CI grün; der Selbsttest überspringt dort nur den Blatt-Symlink-Test, wenn Symlinks ohne Entwicklermodus nicht unterstützt werden.)
 

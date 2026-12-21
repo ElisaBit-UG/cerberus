@@ -61,13 +61,15 @@ const NIE = ['.env', '.env.*', '*.env', '.bot_env', '*.pem', '*.key', '*.p12', '
   m.endsWith('/') ? [musterRe('**/' + m, 'i')] : [musterRe(m, 'i')]);
 const CODE = /(\.(py|pyi|js|mjs|cjs|ts|tsx|jsx|vue|svelte|sh|bash|zsh|sql|go|rs|rb|php|java|kt|swift|c|h|cc|cpp|hpp|cs|lua|html|css|scss|toml|ya?ml|service|timer|socket|conf|tf|graphql|proto|gradle)|(^|\/)(Dockerfile|Makefile|Caddyfile|Jenkinsfile|package\.json|tsconfig\.json|\.checksrc|\.reviewrc))$/i;
 const TEXT = /\.(md|txt|rst|adoc)$/i;
+const ohneEndung = (rel) => !path.basename(rel).includes('.') && !CODE.test(rel);   // z. B. bin/werkzeug: zaehlt nur mit #! am Anfang (offen)
 const verboten = (cfg, rel) => passt(NIE, rel) || passt(cfg.nie, rel);
 
 // Klasse einer Datei: live / analyse (jede Zeile zaehlt), code (erst ab `zeilen`), null (nie pruefpflichtig)
 function klasse(cfg, rel) {
   if (verboten(cfg, rel)) return null;
-  if (passt(cfg.analyse, rel)) return 'analyse';
-  if (passt(cfg.live, rel) && !TEXT.test(rel)) return 'live';
+  const code = CODE.test(rel) || ohneEndung(rel);                             // Positivliste auch hier: JSON & Co. koennen Personendaten sein
+  if (passt(cfg.analyse, rel) && (code || TEXT.test(rel))) return 'analyse';
+  if (passt(cfg.live, rel) && code) return 'live';
   return CODE.test(rel) ? 'code' : null;
 }
 
@@ -152,7 +154,8 @@ function neuInhalt(root, rel) {                                                /
   try { st = fs.lstatSync(p); if (fs.realpathSync(path.dirname(p)) !== path.dirname(path.join(fs.realpathSync(root), rel))) return null; } catch { return null; }
   return st.isFile() ? fs.readFileSync(p) : null;
 }
-const blob = (buf) => buf === null ? 'geloescht' : sha1(Buffer.concat([Buffer.from('blob ' + buf.length + '\0'), buf]));
+const blob = (buf) => sha1(Buffer.concat([Buffer.from('blob ' + buf.length + '\0'), buf]));
+const kennung = (neu, alt) => neu === null ? 'geloescht-' + (alt ? blob(alt) : 'leer') : blob(neu);   // Loeschen gilt nur fuer genau diesen alten Inhalt
 function zeilenDiff(a, b) {                                                    // geaenderte Zeilen: max(neu, weg), Reihenfolge egal
   const z = (x) => x === null || !x.length ? [] : x.toString('utf8').replace(/\n$/, '').split('\n');
   const m = new Map(); for (const l of z(a)) m.set(l, (m.get(l) || 0) + 1);
@@ -173,8 +176,9 @@ function offen(root, cfg, rels, commit) {
     const k = klasse(cfg, rel); if (!k) continue;
     let st = null; try { st = fs.lstatSync(path.join(root, rel)); } catch { }
     if (st && !st.isFile()) continue;
-    const neu = neuInhalt(root, rel); const bl = blob(neu); const alt = altInhalt(root, commit, rel);
+    const neu = neuInhalt(root, rel); const alt = altInhalt(root, commit, rel); const bl = kennung(neu, alt);
     if (neu === null && alt === null) continue;
+    if (ohneEndung(rel) && ![neu, alt].some((x) => x && x.subarray(0, 2).toString() === '#!')) continue;
     if (alt !== null && neu !== null && blob(alt) === bl) continue;            // am Ende unveraendert
     const g = geprueft.get(rel) || [];
     if (g.includes(bl)) { if (eigen.has(rel + '\0' + bl)) ohneCodex.push({ rel, grund: eigen.get(rel + '\0' + bl) }); continue; }
@@ -187,5 +191,5 @@ function offen(root, cfg, rels, commit) {
   return { gem, dateien: d, pflicht, summe, runden, ohneCodex, noetig: pflicht.length > 0 || (d.length > 0 && summe >= cfg.zeilen) };
 }
 
-module.exports = { konfig, konfigDatei, klasse, verboten, geheimnisse, CODE, seitDateien, schmutzig, altCommit, altInhalt, neuInhalt, blob, zeilenDiff, offen, belege,
+module.exports = { konfig, konfigDatei, klasse, verboten, geheimnisse, CODE, seitDateien, schmutzig, altCommit, altInhalt, neuInhalt, blob, kennung, zeilenDiff, offen, belege,
   belegSchreiben, belegOrdner, gemeinsam, git, gitText, hatHead, nul, musterRe, RUNDEN_MAX };

@@ -46,7 +46,7 @@ for (const d of o.dateien) console.log(`  ${d.klasse.padEnd(8)} ${d.rel} (${d.ze
 if (arg.status) process.exit(o.noetig ? 1 : 0);
 
 const inhalte = new Map(o.dateien.map((d) => [d.rel, R.neuInhalt(root, d.rel)]));
-const dateien = Object.fromEntries(o.dateien.map((d) => [d.rel, R.blob(inhalte.get(d.rel))]));   // Beleg gilt fuer genau das, was unten kopiert wird
+const dateien = Object.fromEntries(o.dateien.map((d) => [d.rel, R.kennung(inhalte.get(d.rel), R.altInhalt(root, commit, d.rel))]));   // Beleg gilt fuer genau das, was unten kopiert wird
 const kopien = () => [...inhalte].filter(([, b]) => b !== null).map(([, b]) => [R.blob(b), b]);
 if (arg.selbst) {
   R.belegSchreiben(o.gem, { ts: Date.now(), art: 'eigen', grund: arg.selbst.trim().slice(0, 300), dateien }, kopien());

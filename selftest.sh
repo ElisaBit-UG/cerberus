@@ -183,6 +183,14 @@ G merge fremd; printf 'geloest\n' > "$R/server/a.py"; G add -A; GIT_COMMITTER_EM
 grep -q 'server/a.py' "$T/rr.out" && ok "review: eigene Merge-Aufloesung ist Pflicht" || bad "review: Merge-Aufloesung entgeht dem Gate"
 grep -q 'server/b.py' "$T/rr.out" && bad "review: fremder Teil des Merges faelschlich Pflicht" || ok "review: fremder Teil des Merges zaehlt nicht"
 rm "$R/server/geheim.py"; eq "review: geloeschte Datei mit Geheimnis: kein Beleg ohne Codex-Blick (rc 4)" "$(rr "$R" --basis HEAD)" "4"
+G add -A; GIT_COMMITTER_EMAIL=ich@x G commit -m sauber; :
+printf '{"name":"Muster","befund":"x"}\n' > "$R/server/kunden.json"; printf 'Muster, krank\n' > "$R/server/liste"; printf '#!/bin/sh\necho 1\n' > "$R/server/werkzeug"
+rm -rf "$T/gesehen"; eq "review: Live-Ordner mit Datendateien: Lauf geht" "$(rr "$R" --basis HEAD)" "0"
+{ [ -e "$T/gesehen/server/kunden.json" ] || [ -e "$T/gesehen/server/liste" ]; } && bad "review: Datendatei aus Live-Ordner ging an Codex" || ok "review: JSON und Listen aus Live-Ordnern gehen nie an Codex"
+[ -e "$T/gesehen/server/werkzeug" ] && ok "review: Skript ohne Endung wird geprueft" || bad "review: Skript ohne Endung fehlt"
+rm "$R/server/b.py"; rr "$R" --basis HEAD >/dev/null; eq "review: Loeschen geprueft" "$(rr "$R" --basis HEAD --status)" "0"
+printf 'ganz anderer Inhalt\n' > "$R/server/b.py"; G add server/b.py; GIT_COMMITTER_EMAIL=ich@x G commit -m neu; rm "$R/server/b.py"
+eq "review: Loeschen eines anderen Inhalts ist wieder offen" "$(rr "$R" --basis HEAD --status)" "1"
 unset CERBERUS_REVIEW_CMD CERBERUS_REVIEW_TMP
 
 # ---------- Optionaler Hook prod-access-audit: protokolliert bei Konfig-Treffer, blockt NIE, no-op ohne Konfig ----------
